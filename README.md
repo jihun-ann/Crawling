@@ -1,16 +1,38 @@
 # 🐍Crawling | Python Toy Project
 ## 📌Purpose
-This project crawls Naver blog posts, calculates an interest score based on the number of blog posts, and stores the processed data in a PostgreSQL database.
+This project collects reviews of places (restaurants, cafes, attractions, shops) from Naver blogs, Daum (Tistory etc.) and YouTube, filters out ads / AI-written / irrelevant posts, matches them to places, calculates an interest score, and stores everything in PostgreSQL. A FastAPI backend and a Next.js web app recommend places and time-based courses (including real-route trip legs) from the stored data only.
 
 ## 🎄To-be Architecture
-![img.png](img.png)
+```mermaid
+flowchart LR
+    subgraph Collect["수집 (Scrapy, 매일 04:00 run_daily)"]
+        N[Naver 블로그]
+        D[Daum / Tistory]
+        Y[YouTube]
+    end
+    F["필터<br/>광고·복붙·AI글·무관한 글<br/>(+ Claude 2차 판정, 선택)"]
+    subgraph DB[(PostgreSQL)]
+        R[raw_post]
+        P[place / place_review<br/>+ 점수]
+        S[search_region]
+    end
+    L[blog_content_loader<br/>새 글만 장소 매칭]
+    A[FastAPI<br/>장소·코스 추천]
+    W["Next.js 웹 (PWA)<br/>네이버 지도"]
+
+    N & D & Y --> F --> R --> L --> P
+    P --> A --> W
+    A -. 검색 지역 기록 .-> S
+    S -. 다음 크롤링 우선순위 .-> Collect
+```
 
 ## 🛠 Tech Stack
 - ***Python***
-- ***Scrapy***
-- ***FastAPI***
-- ***PostgreSQL***
-- ***SQLAlchemy***
+- ***Scrapy*** (Naver / Daum / YouTube 수집기, requests·BeautifulSoup·lxml)
+- ***FastAPI*** + uvicorn
+- ***PostgreSQL*** + ***SQLAlchemy***
+- ***Anthropic Claude API*** (광고/AI글 2차 판정, 선택)
+- ***Next.js 16 / React 19 / TypeScript / Tailwind CSS 4*** (web, PWA)
 
 ### Setup
 >pip install -r requirements.txt
@@ -30,6 +52,9 @@ This project crawls Naver blog posts, calculates an interest score based on the 
 
 Google(공식 검색 API 2027-01 종료, 대체는 유료)과 Instagram(Graph API: 비즈니스 계정+앱 심사 필요)은 미포함
 
+제외 규칙 (`source/src/content_filter.py`): 광고·협찬, 복붙, AI글, **무관한 글**(본문 100자 미만 / 20000자 초과 / 후기 단어 3개 미만 → `irrelevant:*`). 멀쩡한 후기가 제외되면 `REVIEW_MIN_WORDS`·`REVIEW_WORDS` 조정
+>python -m source.src.content_filter   # 필터 자체 점검 (assert)
+
 광고/AI글 Claude 2차 판정: `.env`에 `AI_CHECK_WITH_LLM=1`, `ANTHROPIC_API_KEY` 설정 (룰로 애매한 글만 호출, API 비용 발생)
 
 ### API
@@ -41,6 +66,10 @@ Google(공식 검색 API 2027-01 종료, 대체는 유료)과 Instagram(Graph AP
 `web/.env.local` (선택)
 - `API_URL` : 백엔드 주소 (기본 `http://localhost:8000`)
 - `NEXT_PUBLIC_NAVER_MAP_CLIENT_ID` : 네이버 지도 키. 없으면 지도 없이 목록만 표시
+
+코스 추천 (`/recommend`): 교통수단 모드에서 출발지만 주면 목적지를 **랜덤 선정**(거리 범위 안의 가볼만한 곳 중 점수 상위 10곳 중 1곳) → 가는 길 + 도착 후 코스
+- 거리 범위: 자동차 30~80km, 대중교통 8~30km, KTX/기차 60~300km, 도보 0.3~2km (`DEST_KM`)
+- KTX/기차는 주요 기차역 15km 안의 장소만 (`source/src/properties/train_stations.json`)
 
 ### DB 스키마 변경 (최초 1회)
 >python -m source.src.sqlalchemy.db_script.migrate
